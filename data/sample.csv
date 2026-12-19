@@ -1,0 +1,9 @@
+category,item,quantity,unit_price
+Books,Notebook,12,3.50
+Books,Pen,30,1.20
+Office,Folder,18,2.40
+Office,Marker,9,1.80
+Electronics,Mouse,7,14.90
+Electronics,Keyboard,4,29.00
+Books,Notebook,12,3.50
+Office,Stapler,,5.50
