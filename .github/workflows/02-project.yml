@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       input_file:
-        description: CSV file inside the repository
+        description: Путь к CSV-файлу внутри репозитория
         required: true
         default: data/sample.csv
         type: string
@@ -13,69 +13,123 @@ on:
     paths:
       - "src/**"
       - "data/**"
+      - "scripts/**"
+      - "pyproject.toml"
       - ".github/workflows/02-project.yml"
-
 permissions:
   contents: read
-
 jobs:
   analyze:
-    name: Analyze CSV and publish report artifact
+    name: Анализ данных и формирование отчёта
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - name: Получить исходный код
+        uses: actions/checkout@v7
+      - name: Настроить Python
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-
-      - name: Install DataLens
+      - name: Установить DataLens
         run: python -m pip install .
-
-      - name: Run DataLens analysis
+      - name: Выполнить анализ CSV с помощью DataLens
         env:
           INPUT_FILE: ${{ inputs.input_file || 'data/sample.csv' }}
+          GIGACHAT_CREDENTIALS: ${{ secrets.GIGACHAT_CREDENTIALS }}
         run: |
           python -m datalens.cli --input "$INPUT_FILE" --output dist
           python scripts/verify_artifact.py dist
-
-      - name: Upload generated reports
-        uses: actions/upload-artifact@v4
+      - name: Проверить результат анализа GigaChat
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          folder = Path("dist")
+          summary = json.loads(
+              (folder / "summary.json").read_text(encoding="utf-8")
+          )
+          profile = json.loads(
+              (folder / "profile.json").read_text(encoding="utf-8")
+          )
+          if summary.get("ai_status") != "success":
+              raise SystemExit(
+                  f"GigaChat не выполнил анализ. Статус: "
+                  f"{summary.get('ai_status')}"
+              )
+          ai_analysis = profile.get("ai_analysis")
+          if not isinstance(ai_analysis, dict) or not ai_analysis.get("text"):
+              raise SystemExit(
+                  "GigaChat не вернул текст заключения."
+              )
+          print("Проверка GigaChat пройдена: заключение сформировано.")
+          PY
+      - name: Загрузить отчёты как артефакт
+        uses: actions/upload-artifact@v6
         with:
           name: datalens-report
           path: dist/
           if-no-files-found: error
           retention-days: 14
-
   audit:
-    name: Download and independently audit result
+    name: Скачать и проверить артефакт
     needs: analyze
     runs-on: ubuntu-latest
     steps:
-      - name: Download generated reports
-        uses: actions/download-artifact@v4
+      - name: Скачать отчёты
+        uses: actions/download-artifact@v7
         with:
           name: datalens-report
           path: downloaded-report/
-
-      - name: Verify downloaded artifact
+      - name: Проверить целостность скачанного артефакта
         run: |
           python - <<'PY'
           import json
           from pathlib import Path
           folder = Path("downloaded-report")
-          required = {"report.html", "summary.json", "profile.json", "issues.csv"}
-          actual = {p.name for p in folder.iterdir() if p.is_file()}
+          required = {
+              "report.html",
+              "summary.json",
+              "profile.json",
+              "issues.csv",
+          }
+          actual = {
+              path.name
+              for path in folder.iterdir()
+              if path.is_file()
+          }
           missing = required - actual
           if missing:
-              raise SystemExit(f"Artifact is incomplete: {sorted(missing)}")
-          summary = json.loads((folder / "summary.json").read_text(encoding="utf-8"))
-          profile = json.loads((folder / "profile.json").read_text(encoding="utf-8"))
+              raise SystemExit(
+                  f"В артефакте отсутствуют файлы: {sorted(missing)}"
+              )
+          summary = json.loads(
+              (folder / "summary.json").read_text(encoding="utf-8")
+          )
+          profile = json.loads(
+              (folder / "profile.json").read_text(encoding="utf-8")
+          )
           if summary["issue_count"] != len(profile["issues"]):
-              raise SystemExit("Artifact integrity check failed: issue counts differ")
-          print("[AUDIT] Downloaded artifact contains all four report files.")
-          print(f"[AUDIT] Verified {summary['row_count']} rows; quality score "
-                f"{summary['quality_score']}/100.")
+              raise SystemExit(
+                  "Ошибка целостности: количество проблем не совпадает."
+              )
+          if summary.get("ai_status") != "success":
+              raise SystemExit(
+                  "В отчёте отсутствует успешный статус анализа GigaChat."
+              )
+          ai_analysis = profile.get("ai_analysis")
+          if not isinstance(ai_analysis, dict) or not ai_analysis.get("text"):
+              raise SystemExit(
+                  "В отчёте отсутствует текст заключения GigaChat."
+              )
+          html = (folder / "report.html").read_text(encoding="utf-8")
+          if '<html lang="ru">' not in html:
+              raise SystemExit(
+                  "HTML-отчёт не содержит русскую языковую разметку."
+              )
+          print("ПРОВЕРКА ПРОЙДЕНА: все четыре отчёта присутствуют.")
+          print("ПРОВЕРКА ПРОЙДЕНА: заключение GigaChat сформировано.")
+          print(
+              f"Проверено строк: {summary['row_count']}; "
+              f"оценка качества: {summary['quality_score']}/100."
+          )
+          print("РЕЗУЛЬТАТ: PASS")
           PY

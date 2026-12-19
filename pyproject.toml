@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "datalens"
 version = "1.0.0"
-description = "CSV data quality profiler and report generator"
+description = "Анализатор качества CSV-данных с интеллектуальными рекомендациями GigaChat"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = []

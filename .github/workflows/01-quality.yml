@@ -18,38 +18,38 @@ permissions:
 
 jobs:
   quality:
-    name: Lint, tests and real-data smoke check
+    name: "Проверка кода, тесты и анализ реальных данных"
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - name: "Получение исходного кода"
+        uses: actions/checkout@v7
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - name: "Настройка Python"
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
 
-      - name: Install project and development tools
+      - name: "Установка проекта и инструментов разработки"
         run: |
           python -m pip install --upgrade pip
           python -m pip install -e ".[dev]"
 
-      - name: Check Python style
+      - name: "Проверка стиля Python"
         run: |
-          echo "[QUALITY] Checking lint rules with Ruff"
+          echo "[КАЧЕСТВО] Проверка правил Ruff"
           ruff check src tests scripts
-          echo "[QUALITY] Checking formatting with Ruff"
+          echo "[КАЧЕСТВО] Проверка форматирования Ruff"
           ruff format --check src tests scripts
 
-      - name: Run automated behavior tests
+      - name: "Запуск автоматических тестов"
         run: |
-          echo "[QUALITY] Testing CSV parsing, quality rules, reporting and CLI"
+          echo "[КАЧЕСТВО] Проверка CSV, правил качества, отчётов и CLI"
           pytest -v
 
-      - name: Run DataLens on the repository sample and verify outputs
+      - name: "Проверка DataLens на реальных данных"
         run: |
-          echo "[QUALITY] Running the actual application on data/sample.csv"
+          echo "[КАЧЕСТВО] Запуск приложения на data/sample.csv"
           python -m datalens.cli --input data/sample.csv --output dist
-          echo "[QUALITY] Independently checking generated report consistency"
+          echo "[КАЧЕСТВО] Независимая проверка согласованности отчётов"
           python scripts/verify_artifact.py dist

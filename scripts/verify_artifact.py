@@ -24,6 +24,8 @@ def verify(directory: Path) -> None:
         raise ValueError("Issue count in summary does not match the detailed profile.")
     if summary["column_count"] != len(profile["columns"]):
         raise ValueError("Column count in summary does not match the profile.")
+    if "ai_status" not in summary or "ai_analysis" not in profile:
+        raise ValueError("GigaChat analysis status is missing from the artifact.")
 
     with (directory / "issues.csv").open(encoding="utf-8", newline="") as stream:
         issue_rows = list(csv.DictReader(stream))
@@ -32,9 +34,12 @@ def verify(directory: Path) -> None:
     html = (directory / "report.html").read_text(encoding="utf-8")
     if (
         "<!doctype html>" not in html.lower()
-        or "DataLens data quality report" not in html
+        or '<html lang="ru">' not in html
+        or "Отчёт о качестве данных" not in html
     ):
-        raise ValueError("HTML report is missing its expected document title.")
+        raise ValueError(
+            "В HTML-отчёте отсутствует русскоязычная разметка или заголовок."
+        )
 
     print("[VERIFY] All four report files exist.")
     print("[VERIFY] JSON, CSV and HTML contents are consistent.")
