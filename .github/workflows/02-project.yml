@@ -1,0 +1,81 @@
+name: 02 - DataLens Project CI
+
+on:
+  workflow_dispatch:
+    inputs:
+      input_file:
+        description: CSV file inside the repository
+        required: true
+        default: data/sample.csv
+        type: string
+  push:
+    branches: [main, master]
+    paths:
+      - "src/**"
+      - "data/**"
+      - ".github/workflows/02-project.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  analyze:
+    name: Analyze CSV and publish report artifact
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install DataLens
+        run: python -m pip install .
+
+      - name: Run DataLens analysis
+        env:
+          INPUT_FILE: ${{ inputs.input_file || 'data/sample.csv' }}
+        run: |
+          python -m datalens.cli --input "$INPUT_FILE" --output dist
+          python scripts/verify_artifact.py dist
+
+      - name: Upload generated reports
+        uses: actions/upload-artifact@v4
+        with:
+          name: datalens-report
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14
+
+  audit:
+    name: Download and independently audit result
+    needs: analyze
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download generated reports
+        uses: actions/download-artifact@v4
+        with:
+          name: datalens-report
+          path: downloaded-report/
+
+      - name: Verify downloaded artifact
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          folder = Path("downloaded-report")
+          required = {"report.html", "summary.json", "profile.json", "issues.csv"}
+          actual = {p.name for p in folder.iterdir() if p.is_file()}
+          missing = required - actual
+          if missing:
+              raise SystemExit(f"Artifact is incomplete: {sorted(missing)}")
+          summary = json.loads((folder / "summary.json").read_text(encoding="utf-8"))
+          profile = json.loads((folder / "profile.json").read_text(encoding="utf-8"))
+          if summary["issue_count"] != len(profile["issues"]):
+              raise SystemExit("Artifact integrity check failed: issue counts differ")
+          print("[AUDIT] Downloaded artifact contains all four report files.")
+          print(f"[AUDIT] Verified {summary['row_count']} rows; quality score "
+                f"{summary['quality_score']}/100.")
+          PY
