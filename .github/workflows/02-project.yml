@@ -8,128 +8,155 @@ on:
         required: true
         default: data/sample.csv
         type: string
+
   push:
     branches: [main, master]
     paths:
       - "src/**"
       - "data/**"
-      - "scripts/**"
       - "pyproject.toml"
+      - "scripts/**"
       - ".github/workflows/02-project.yml"
+
 permissions:
   contents: read
+
 jobs:
   analyze:
-    name: Анализ данных и формирование отчёта
+    name: Анализ CSV и публикация отчёта
     runs-on: ubuntu-latest
+
     steps:
       - name: Получить исходный код
         uses: actions/checkout@v7
+
       - name: Настроить Python
         uses: actions/setup-python@v7
         with:
           python-version: "3.12"
+
       - name: Установить DataLens
         run: python -m pip install .
-      - name: Выполнить анализ CSV с помощью DataLens
+
+      - name: Установить сертификаты GigaChat
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ca-certificates curl
+
+          sudo curl -fsSL \
+            https://gu-st.ru/content/lending/russian_trusted_root_ca_pem.crt \
+            -o /tmp/russian_trusted_root_ca.crt
+
+          sudo curl -fsSL \
+            https://gu-st.ru/content/lending/russian_trusted_sub_ca_pem.crt \
+            -o /tmp/russian_trusted_sub_ca.crt
+
+          sudo install -m 0644 /tmp/russian_trusted_root_ca.crt \
+            /usr/local/share/ca-certificates/russian_trusted_root_ca.crt
+
+          sudo install -m 0644 /tmp/russian_trusted_sub_ca.crt \
+            /usr/local/share/ca-certificates/russian_trusted_sub_ca.crt
+
+          sudo update-ca-certificates
+
+          echo "[ПРОВЕРКА] Сертификаты GigaChat установлены."
+
+      - name: Запустить анализ DataLens
         env:
           INPUT_FILE: ${{ inputs.input_file || 'data/sample.csv' }}
           GIGACHAT_CREDENTIALS: ${{ secrets.GIGACHAT_CREDENTIALS }}
+          SSL_CERT_FILE: /etc/ssl/certs/ca-certificates.crt
         run: |
           python -m datalens.cli --input "$INPUT_FILE" --output dist
           python scripts/verify_artifact.py dist
-      - name: Проверить результат анализа GigaChat
-        run: |
-          python - <<'PY'
-          import json
-          from pathlib import Path
-          folder = Path("dist")
-          summary = json.loads(
-              (folder / "summary.json").read_text(encoding="utf-8")
-          )
-          profile = json.loads(
-              (folder / "profile.json").read_text(encoding="utf-8")
-          )
-          if summary.get("ai_status") != "success":
-              raise SystemExit(
-                  f"GigaChat не выполнил анализ. Статус: "
-                  f"{summary.get('ai_status')}"
-              )
-          ai_analysis = profile.get("ai_analysis")
-          if not isinstance(ai_analysis, dict) or not ai_analysis.get("text"):
-              raise SystemExit(
-                  "GigaChat не вернул текст заключения."
-              )
-          print("Проверка GigaChat пройдена: заключение сформировано.")
-          PY
-      - name: Загрузить отчёты как артефакт
+
+      - name: Загрузить сформированные отчёты
         uses: actions/upload-artifact@v6
         with:
           name: datalens-report
           path: dist/
           if-no-files-found: error
           retention-days: 14
+
   audit:
-    name: Скачать и проверить артефакт
+    name: Проверить опубликованный результат
     needs: analyze
     runs-on: ubuntu-latest
+
     steps:
-      - name: Скачать отчёты
+      - name: Скачать сформированные отчёты
         uses: actions/download-artifact@v7
         with:
           name: datalens-report
           path: downloaded-report/
-      - name: Проверить целостность скачанного артефакта
+
+      - name: Проверить полноту и согласованность отчётов
         run: |
           python - <<'PY'
           import json
           from pathlib import Path
+
           folder = Path("downloaded-report")
+
           required = {
               "report.html",
               "summary.json",
               "profile.json",
               "issues.csv",
           }
+
           actual = {
               path.name
               for path in folder.iterdir()
               if path.is_file()
           }
+
           missing = required - actual
+
           if missing:
               raise SystemExit(
-                  f"В артефакте отсутствуют файлы: {sorted(missing)}"
+                  f"Не найдены обязательные файлы: {sorted(missing)}"
               )
+
           summary = json.loads(
               (folder / "summary.json").read_text(encoding="utf-8")
           )
+
           profile = json.loads(
               (folder / "profile.json").read_text(encoding="utf-8")
           )
-          if summary["issue_count"] != len(profile["issues"]):
+
+          if summary.get("issue_count") != len(profile.get("issues", [])):
               raise SystemExit(
-                  "Ошибка целостности: количество проблем не совпадает."
+                  "Ошибка проверки: количество проблем в отчётах не совпадает."
               )
+
           if summary.get("ai_status") != "success":
               raise SystemExit(
-                  "В отчёте отсутствует успешный статус анализа GigaChat."
+                  "GigaChat не выполнил анализ. "
+                  f"Статус: {summary.get('ai_status')}"
               )
-          ai_analysis = profile.get("ai_analysis")
+
+          ai_analysis = profile.get("ai_analysis", {})
+
           if not isinstance(ai_analysis, dict) or not ai_analysis.get("text"):
               raise SystemExit(
-                  "В отчёте отсутствует текст заключения GigaChat."
+                  "В profile.json отсутствует текст ИИ-заключения."
               )
+
           html = (folder / "report.html").read_text(encoding="utf-8")
+
           if '<html lang="ru">' not in html:
               raise SystemExit(
-                  "HTML-отчёт не содержит русскую языковую разметку."
+                  "HTML-отчёт не содержит атрибут lang=\"ru\"."
               )
-          print("ПРОВЕРКА ПРОЙДЕНА: все четыре отчёта присутствуют.")
-          print("ПРОВЕРКА ПРОЙДЕНА: заключение GigaChat сформировано.")
+
+          print("[АУДИТ] Все четыре отчёта присутствуют.")
+          print("[АУДИТ] JSON, CSV и HTML прошли проверку.")
+          print("[АУДИТ] GigaChat успешно выполнил анализ.")
           print(
-              f"Проверено строк: {summary['row_count']}; "
+              f"[АУДИТ] Проверено строк: {summary['row_count']}; "
               f"оценка качества: {summary['quality_score']}/100."
           )
-          print("РЕЗУЛЬТАТ: PASS")
+          print("RESULT: PASS")
           PY
